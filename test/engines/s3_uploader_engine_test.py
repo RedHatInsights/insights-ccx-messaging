@@ -254,6 +254,7 @@ def test_non_tarfile_handling(log_mock):
         dest_bucket=DEST_BUCKET,
     )
     engine.uploader = MagicMock()
+    engine.fire = MagicMock()
 
     # Use this test file itself as a non-tarfile
     non_tarfile = __file__
@@ -266,6 +267,7 @@ def test_non_tarfile_handling(log_mock):
     # Cluster ID should remain unchanged
     assert broker["cluster_id"] == "pre-populated-id"
     assert any("is not a tarfile" in str(call.args[0]) for call in log_mock.call_args_list)
+    engine.fire.assert_any_call("on_not_tarfile", broker, non_tarfile)
 
 
 def test_extract_cluster_id_from_non_tarfile():

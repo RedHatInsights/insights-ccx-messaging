@@ -17,6 +17,7 @@
 import logging
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from tempfile import NamedTemporaryFile
 
 import requests
@@ -25,6 +26,12 @@ from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.utils.logging import anonymize_url
 
 LOG = logging.getLogger(__name__)
+
+# Last download HTTP status for StatsWatcher (CCXDEV-17226). Downloader is not
+# Watched, so on_download reads this after get() returns.
+last_download_http_status: ContextVar[int | None] = ContextVar(
+    "ccx_last_download_http_status", default=None
+)
 
 
 def parse_human_input(file_size):
@@ -100,6 +107,7 @@ class HTTPDownloader:
             response = requests.get(src)
             data = response.content
             size = len(data)
+            last_download_http_status.set(response.status_code)
 
             # CCXDEV-17226: warn-only so we can measure volume in stage/prod before rejecting.
             # Known bad objects include XML error bodies from non-200 responses.

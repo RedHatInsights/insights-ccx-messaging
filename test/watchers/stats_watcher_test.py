@@ -21,9 +21,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from insights.core.archives import TarExtractor
 
+from ccx_messaging.downloaders.http_downloader import last_download_http_status
 from ccx_messaging.watchers.stats_watcher import (
     ARCHIVE_TYPE_LABEL,
     ARCHIVE_TYPE_VALUES,
+    VALIDATION_WARNING_REASON_LABEL,
+    VALIDATION_WARNING_REASONS,
     StatsWatcher,
 )
 
@@ -71,6 +74,14 @@ def check_initial_metrics_state(w):
         assert w._download_duration._sum.get() == 0
         assert w._process_duration.labels(**{ARCHIVE_TYPE_LABEL: value})._sum.get() == 0
         assert w._publish_duration.labels(**{ARCHIVE_TYPE_LABEL: value})._sum.get() == 0
+
+    for reason in VALIDATION_WARNING_REASONS:
+        assert (
+            w._archive_validation_warning_total.labels(
+                **{VALIDATION_WARNING_REASON_LABEL: reason}
+            )._value.get()
+            == 0
+        )
 
 
 def init_timestamps(w):
@@ -146,6 +157,7 @@ def test_stats_watcher_on_download(label_value):
     check_initial_metrics_state(w)
 
     # change metrics
+    last_download_http_status.set(200)
     with patch("ccx_messaging.watchers.stats_watcher.os.path.getsize", lambda x: 100):
         w.on_download("path")
 
@@ -158,8 +170,50 @@ def test_stats_watcher_on_download(label_value):
     assert w._published_total.labels(**{ARCHIVE_TYPE_LABEL: label_value})._value.get() == 0
     assert w._failures_total.labels(**{ARCHIVE_TYPE_LABEL: label_value})._value.get() == 0
     assert w._not_handling_total._value.get() == 0
+    assert (
+        w._archive_validation_warning_total.labels(
+            **{VALIDATION_WARNING_REASON_LABEL: "unexpected_http_status"}
+        )._value.get()
+        == 0
+    )
 
     assert w._archive_metadata["size"] == 100
+    assert last_download_http_status.get() is None
+
+
+@patch("ccx_messaging.watchers.stats_watcher.start_http_server", lambda *args: None)
+def test_stats_watcher_on_download_unexpected_http_status():
+    """Non-200 download status increments the validation warning counter."""
+    w = StatsWatcher(prometheus_port=8010)
+    init_timestamps(w)
+    last_download_http_status.set(500)
+
+    with patch("ccx_messaging.watchers.stats_watcher.os.path.getsize", lambda x: 42):
+        w.on_download("path")
+
+    assert (
+        w._archive_validation_warning_total.labels(
+            **{VALIDATION_WARNING_REASON_LABEL: "unexpected_http_status"}
+        )._value.get()
+        == 1
+    )
+    assert last_download_http_status.get() is None
+
+
+@patch("ccx_messaging.watchers.stats_watcher.start_http_server", lambda *args: None)
+def test_stats_watcher_on_not_tarfile():
+    """on_not_tarfile increments the validation warning counter."""
+    w = StatsWatcher(prometheus_port=8011)
+    init_timestamps(w)
+
+    w.on_not_tarfile({"cluster_id": "cid"}, "local.tar.gz")
+
+    assert (
+        w._archive_validation_warning_total.labels(
+            **{VALIDATION_WARNING_REASON_LABEL: "not_tarfile"}
+        )._value.get()
+        == 1
+    )
 
 
 @patch("ccx_messaging.watchers.stats_watcher.start_http_server", lambda *args: None)

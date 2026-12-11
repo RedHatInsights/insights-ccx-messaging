@@ -125,6 +125,8 @@ class S3UploadEngine(Engine):
                     f"The file in {local_path} doesn't look as a tarfile"
                 ) from ex
 
+            self.fire("on_not_tarfile", broker, local_path)
+
         target_path = self.compute_target_path(broker)
         LOG.debug(f"Uploading archive '{local_path}' as {self.dest_bucket}/{target_path}")
         self.uploader.upload_file(local_path, self.dest_bucket, target_path)

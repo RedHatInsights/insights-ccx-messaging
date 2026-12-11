@@ -24,6 +24,7 @@ from insights.core.archives import TarExtractor, ZipExtractor
 from insights_messaging.watchers import EngineWatcher
 from prometheus_client import REGISTRY, Counter, Gauge, Histogram, start_http_server
 
+from ccx_messaging.downloaders.http_downloader import last_download_http_status
 from ccx_messaging.utils.logging import anonymize_message
 from ccx_messaging.watchers.consumer_watcher import ConsumerWatcher
 
@@ -32,6 +33,8 @@ LOG = logging.getLogger(__name__)
 ARCHIVE_TYPE_LABEL = "archive"
 ARCHIVE_TYPE_VALUES = ["ocp", "hypershift"]
 IO_GATHERING_REMOTE_CONFIG_LABEL = "version"
+VALIDATION_WARNING_REASON_LABEL = "reason"
+VALIDATION_WARNING_REASONS = ("unexpected_http_status", "not_tarfile")
 
 
 # pylint: disable=too-many-instance-attributes
@@ -115,6 +118,13 @@ class StatsWatcher(ConsumerWatcher, EngineWatcher):
             "gathering_conditions_remote_configuration_version",
             "Counter of times a given configuration is seen",
             [IO_GATHERING_REMOTE_CONFIG_LABEL],
+        )
+
+        # CCXDEV-17226: warn-only validation signals (upload still proceeds)
+        self._archive_validation_warning_total = Counter(
+            "ccx_archive_validation_warning_total",
+            "Archives that failed validation checks but were still processed",
+            [VALIDATION_WARNING_REASON_LABEL],
         )
 
         self._broker_instances_size = Gauge(
@@ -236,8 +246,22 @@ class StatsWatcher(ConsumerWatcher, EngineWatcher):
         self._archive_metadata["size"] = archive_size
         self._downloaded_total.observe(archive_size)
 
+        status = last_download_http_status.get()
+        if status is not None and status != 200:
+            self._archive_validation_warning_total.labels(
+                **{VALIDATION_WARNING_REASON_LABEL: "unexpected_http_status"}
+            ).inc()
+        last_download_http_status.set(None)
+
         self._downloaded_time = time.time()
         self._download_duration.observe(self._downloaded_time - self._start_time)
+
+    def on_not_tarfile(self, broker, local_path):
+        """On non-tar archive that will still be uploaded (CCXDEV-17226)."""
+        LOG.debug("Receiving 'on_not_tarfile' callback for %s", local_path)
+        self._archive_validation_warning_total.labels(
+            **{VALIDATION_WARNING_REASON_LABEL: "not_tarfile"}
+        ).inc()
 
     def on_process(self, input_msg, results):
         """On processed event handler."""
@@ -323,6 +347,9 @@ class StatsWatcher(ConsumerWatcher, EngineWatcher):
             self._publish_duration.labels(val)
             self._processed_timeout_total.labels(val)
 
+        for reason in VALIDATION_WARNING_REASONS:
+            self._archive_validation_warning_total.labels(reason)
+
     def __del__(self):
         """Destructor for handling counters unregistering."""
         REGISTRY.unregister(self._recv_total)
@@ -339,6 +366,7 @@ class StatsWatcher(ConsumerWatcher, EngineWatcher):
         REGISTRY.unregister(self._publish_duration)
         REGISTRY.unregister(self._processed_timeout_total)
         REGISTRY.unregister(self._gathering_conditions_remote_configuration_version)
+        REGISTRY.unregister(self._archive_validation_warning_total)
         REGISTRY.unregister(self._broker_instances_size)
         REGISTRY.unregister(self._broker_exceptions_size)
         REGISTRY.unregister(self._broker_tracebacks_size)
