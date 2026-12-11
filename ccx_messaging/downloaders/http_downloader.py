@@ -101,8 +101,8 @@ class HTTPDownloader:
             data = response.content
             size = len(data)
 
-            # Warn-only: keep downloading/uploading so we can measure volume in stage/prod
-            # before rejecting bad responses. Known bad objects include XML error bodies.
+            # CCXDEV-17226: warn-only so we can measure volume in stage/prod before rejecting.
+            # Known bad objects include XML error bodies from non-200 responses.
             if response.status_code != 200:
                 LOG.warning(
                     "Unexpected HTTP status %s downloading archive (size=%d, url=%s); "
