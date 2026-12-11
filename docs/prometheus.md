@@ -24,6 +24,10 @@ This class is able to track and expose to Prometheus the following statistics:
   handled by the pipeline, normally due to incompatible format or incorrect JSON
   schema.
 - `ccx_engine_processed_timeout_total`: total amount of archives that caused a timeout when processing.
+- `ccx_download_unexpected_http_status_total`: downloads whose HTTP status was
+  not 200 but were still accepted (warn-only; details in logs).
+- `ccx_upload_not_tarfile_total`: non-tar payloads that were still uploaded when
+  `cluster_id` was already known (warn-only).
 - `ccx_download_duration_seconds`: histogram of the time that takes to download
   each archive.
 - `ccx_process_duration_seconds`: histogram of the time that takes to process

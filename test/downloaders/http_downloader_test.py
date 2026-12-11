@@ -19,7 +19,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 
-from ccx_messaging.downloaders.http_downloader import HTTPDownloader, parse_human_input
+from ccx_messaging.downloaders.http_downloader import (
+    HTTPDownloader,
+    parse_human_input,
+    unexpected_http_status_total,
+)
 from ccx_messaging.error import CCXMessagingError
 
 _INVALID_FILE_SIZES = [42, 2.71, True, [], {}, "1234J"]
@@ -134,6 +138,7 @@ def test_get_unexpected_http_status_warns_but_continues(get_mock, log_mock):
     get_mock.return_value = response_mock
     response_mock.status_code = 500
     response_mock.content = b'<?xml version="1.0"?><Error><Code>InternalError</Code></Error>'
+    before = unexpected_http_status_total._value.get()
 
     sut = HTTPDownloader(allow_unsafe_links=True)
     with sut.get("https://example.com/error.tar.gz") as filename, open(filename, "rb") as file_desc:
@@ -146,6 +151,7 @@ def test_get_unexpected_http_status_warns_but_continues(get_mock, log_mock):
     ]
     assert unexpected_status_calls
     assert unexpected_status_calls[0].args[1] == 500
+    assert unexpected_http_status_total._value.get() == before + 1
 
 
 @patch("requests.get")

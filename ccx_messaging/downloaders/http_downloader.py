@@ -20,11 +20,18 @@ from contextlib import contextmanager
 from tempfile import NamedTemporaryFile
 
 import requests
+from prometheus_client import Counter
 
 from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.utils.logging import anonymize_url
 
 LOG = logging.getLogger(__name__)
+
+# CCXDEV-17226: warn-only counter (status details stay in logs / Kibana)
+unexpected_http_status_total = Counter(
+    "ccx_download_unexpected_http_status_total",
+    "Archive downloads with unexpected HTTP status that were still accepted",
+)
 
 
 def parse_human_input(file_size):
@@ -104,6 +111,7 @@ class HTTPDownloader:
             # CCXDEV-17226: warn-only so we can measure volume in stage/prod before rejecting.
             # Known bad objects include XML error bodies from non-200 responses.
             if response.status_code != 200:
+                unexpected_http_status_total.inc()
                 LOG.warning(
                     "Unexpected HTTP status %s downloading archive (size=%d, url=%s); "
                     "continuing without rejecting",

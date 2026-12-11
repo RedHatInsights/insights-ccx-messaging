@@ -20,12 +20,19 @@ import os
 import tarfile
 
 from insights_messaging.engine import Engine
+from prometheus_client import Counter
 
 from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.utils.s3_uploader import S3Uploader
 from ccx_messaging.utils.sliced_template import SlicedTemplate
 
 LOG = logging.getLogger(__name__)
+
+# CCXDEV-17226: warn-only counter for non-tar payloads that are still uploaded
+not_tarfile_upload_total = Counter(
+    "ccx_upload_not_tarfile_total",
+    "Non-tar archives that were still uploaded when cluster_id was already known",
+)
 
 
 def create_metadata(components: dict[str, str]):
@@ -124,6 +131,8 @@ class S3UploadEngine(Engine):
                 raise CCXMessagingError(
                     f"The file in {local_path} doesn't look as a tarfile"
                 ) from ex
+
+            not_tarfile_upload_total.inc()
 
         target_path = self.compute_target_path(broker)
         LOG.debug(f"Uploading archive '{local_path}' as {self.dest_bucket}/{target_path}")
