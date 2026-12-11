@@ -113,7 +113,8 @@ class S3UploadEngine(Engine):
             # CCXDEV-17226: not a tarfile (e.g. JSON report or corrupt download). Warn so we
             # can count these in stage/prod. Upload still proceeds when cluster_id is known.
             LOG.warning(
-                "File %s is not a tarfile (cluster_id=%s); skipping on_extract and continuing upload",
+                "File %s is not a tarfile (cluster_id=%s); "
+                "skipping on_extract and continuing upload",
                 local_path,
                 broker.get("cluster_id"),
             )
