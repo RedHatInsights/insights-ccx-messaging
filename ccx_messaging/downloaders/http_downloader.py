@@ -101,6 +101,17 @@ class HTTPDownloader:
             data = response.content
             size = len(data)
 
+            # Warn-only: keep downloading/uploading so we can measure volume in stage/prod
+            # before rejecting bad responses. Known bad objects include XML error bodies.
+            if response.status_code != 200:
+                LOG.warning(
+                    "Unexpected HTTP status %s downloading archive (size=%d, url=%s); "
+                    "continuing without rejecting",
+                    response.status_code,
+                    size,
+                    anonymize_url(src),
+                )
+
             if size == 0:
                 LOG.warning("Empty input archive from: %s", src)
                 raise CCXMessagingError("Empty input archive")
