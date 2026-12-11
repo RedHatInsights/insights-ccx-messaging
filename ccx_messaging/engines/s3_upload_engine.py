@@ -28,11 +28,21 @@ from ccx_messaging.utils.sliced_template import SlicedTemplate
 
 LOG = logging.getLogger(__name__)
 
-# CCXDEV-17226: warn-only counter for non-tar payloads that are still uploaded
+# CCXDEV-17226: warn-only counter for unexpected non-tar/non-JSON uploads
 not_tarfile_upload_total = Counter(
     "ccx_upload_not_tarfile_total",
-    "Non-tar archives that were still uploaded when cluster_id was already known",
+    "Neither-tar-nor-JSON payloads still uploaded when cluster_id was already known",
 )
+
+
+def _is_json_file(path: str) -> bool:
+    """Return True if path is a JSON document (e.g. rules-uploader reports)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            json.load(f)
+        return True
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
 
 
 def create_metadata(components: dict[str, str]):
@@ -117,22 +127,29 @@ class S3UploadEngine(Engine):
                     del broker["cluster_id"]
                     broker["cluster_id"] = extract_cluster_id(tf, local_path)
         except tarfile.ReadError as ex:
-            # CCXDEV-17226: not a tarfile (e.g. JSON report or corrupt download). Warn so we
-            # can count these in stage/prod. Upload still proceeds when cluster_id is known.
-            LOG.warning(
-                "File %s is not a tarfile (cluster_id=%s); "
-                "skipping on_extract and continuing upload",
-                local_path,
-                broker.get("cluster_id"),
-            )
-
             # If cluster_id is still None and it's not a tarfile, we can't extract it
             if broker["cluster_id"] is None:
                 raise CCXMessagingError(
                     f"The file in {local_path} doesn't look as a tarfile"
                 ) from ex
 
-            not_tarfile_upload_total.inc()
+            # Expected: tar (archive-sync) or JSON (rules-uploader). Warn only on neither.
+            if _is_json_file(local_path):
+                LOG.debug(
+                    "File %s is JSON (cluster_id=%s); "
+                    "skipping on_extract and continuing upload",
+                    local_path,
+                    broker.get("cluster_id"),
+                )
+            else:
+                # CCXDEV-17226: unexpected body (XML error, corrupt, etc.)
+                LOG.warning(
+                    "File %s is neither a tarfile nor JSON (cluster_id=%s); "
+                    "skipping on_extract and continuing upload",
+                    local_path,
+                    broker.get("cluster_id"),
+                )
+                not_tarfile_upload_total.inc()
 
         target_path = self.compute_target_path(broker)
         LOG.debug(f"Uploading archive '{local_path}' as {self.dest_bucket}/{target_path}")

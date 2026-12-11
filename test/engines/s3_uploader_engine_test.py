@@ -245,8 +245,8 @@ def test_cluster_id_extraction_when_none():
 
 
 @patch("ccx_messaging.engines.s3_upload_engine.LOG.warning")
-def test_non_tarfile_handling(log_mock):
-    """Test that non-tarfile (like JSON) is handled gracefully."""
+def test_unexpected_non_tarfile_handling(log_mock, tmp_path):
+    """Non-tar / non-JSON body still uploads, warns, and increments counter."""
     broker = BROKER.copy()
     broker["cluster_id"] = "pre-populated-id"
 
@@ -260,18 +260,44 @@ def test_non_tarfile_handling(log_mock):
     engine.uploader = MagicMock()
     before = not_tarfile_upload_total._value.get()
 
-    # Use this test file itself as a non-tarfile
-    non_tarfile = __file__
+    bad_file = tmp_path / "not-an-archive.bin"
+    bad_file.write_bytes(b"<?xml version='1.0'?><Error><Code>InternalError</Code></Error>")
 
-    # Process non-tarfile - should not raise exception
-    engine.process(broker, non_tarfile)
+    engine.process(broker, str(bad_file))
 
-    # Verify it still uploaded (even though on_extract failed)
     assert engine.uploader.upload_file.called
-    # Cluster ID should remain unchanged
     assert broker["cluster_id"] == "pre-populated-id"
-    assert any("is not a tarfile" in str(call.args[0]) for call in log_mock.call_args_list)
+    assert any(
+        "neither a tarfile nor JSON" in str(call.args[0]) for call in log_mock.call_args_list
+    )
     assert not_tarfile_upload_total._value.get() == before + 1
+
+
+@patch("ccx_messaging.engines.s3_upload_engine.LOG.warning")
+def test_json_report_upload_no_warning(log_mock, tmp_path):
+    """JSON reports (rules-uploader) upload without warning or counter."""
+    broker = BROKER.copy()
+    broker["cluster_id"] = "pre-populated-id"
+
+    engine = S3UploadEngine(
+        None,
+        access_key="test",
+        secret_key="test",
+        endpoint="https://s3.amazonaws.com",
+        dest_bucket=DEST_BUCKET,
+    )
+    engine.uploader = MagicMock()
+    before = not_tarfile_upload_total._value.get()
+
+    json_file = tmp_path / "report.json"
+    json_file.write_text(json.dumps({"reports": [], "pass": [], "info": []}))
+
+    engine.process(broker, str(json_file))
+
+    assert engine.uploader.upload_file.called
+    assert broker["cluster_id"] == "pre-populated-id"
+    log_mock.assert_not_called()
+    assert not_tarfile_upload_total._value.get() == before
 
 
 def test_extract_cluster_id_from_non_tarfile():
