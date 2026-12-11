@@ -136,8 +136,7 @@ class S3UploadEngine(Engine):
             # Expected: tar (archive-sync) or JSON (rules-uploader). Warn only on neither.
             if _is_json_file(local_path):
                 LOG.debug(
-                    "File %s is JSON (cluster_id=%s); "
-                    "skipping on_extract and continuing upload",
+                    "File %s is JSON (cluster_id=%s); skipping on_extract and continuing upload",
                     local_path,
                     broker.get("cluster_id"),
                 )
