@@ -22,7 +22,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ccx_messaging.engines.s3_upload_engine import S3UploadEngine, extract_cluster_id
+from ccx_messaging.engines.s3_upload_engine import (
+    S3UploadEngine,
+    extract_cluster_id,
+    not_tarfile_upload_total,
+)
 from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.utils.s3_uploader import S3Uploader
 from ccx_messaging.watchers.stats_watcher import StatsWatcher
@@ -254,7 +258,7 @@ def test_non_tarfile_handling(log_mock):
         dest_bucket=DEST_BUCKET,
     )
     engine.uploader = MagicMock()
-    engine.fire = MagicMock()
+    before = not_tarfile_upload_total._value.get()
 
     # Use this test file itself as a non-tarfile
     non_tarfile = __file__
@@ -267,7 +271,7 @@ def test_non_tarfile_handling(log_mock):
     # Cluster ID should remain unchanged
     assert broker["cluster_id"] == "pre-populated-id"
     assert any("is not a tarfile" in str(call.args[0]) for call in log_mock.call_args_list)
-    engine.fire.assert_any_call("on_not_tarfile", broker, non_tarfile)
+    assert not_tarfile_upload_total._value.get() == before + 1
 
 
 def test_extract_cluster_id_from_non_tarfile():
