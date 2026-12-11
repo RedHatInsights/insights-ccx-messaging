@@ -240,7 +240,8 @@ def test_cluster_id_extraction_when_none():
     assert broker["cluster_id"] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 
-def test_non_tarfile_handling():
+@patch("ccx_messaging.engines.s3_upload_engine.LOG.warning")
+def test_non_tarfile_handling(log_mock):
     """Test that non-tarfile (like JSON) is handled gracefully."""
     broker = BROKER.copy()
     broker["cluster_id"] = "pre-populated-id"
@@ -264,6 +265,7 @@ def test_non_tarfile_handling():
     assert engine.uploader.upload_file.called
     # Cluster ID should remain unchanged
     assert broker["cluster_id"] == "pre-populated-id"
+    assert any("is not a tarfile" in str(call.args[0]) for call in log_mock.call_args_list)
 
 
 def test_extract_cluster_id_from_non_tarfile():

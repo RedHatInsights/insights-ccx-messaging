@@ -89,6 +89,7 @@ def test_get_valid_url(get_mock, url):
     """Test that passing a valid URL the `get` method tries to download it."""
     response_mock = MagicMock()
     get_mock.return_value = response_mock
+    response_mock.status_code = 200
     response_mock.content = b"file content"
     sut = HTTPDownloader()
 
@@ -102,6 +103,7 @@ def test_get_empty_archive(get_mock):
     """Test that passing an empty archive to `get` raises an exception."""
     response_mock = MagicMock()
     get_mock.return_value = response_mock
+    response_mock.status_code = 200
     response_mock.content = b""
 
     with pytest.raises(CCXMessagingError, match="Empty input archive"):
@@ -115,12 +117,35 @@ def test_max_archive_size_enforced(get_mock):
     """Test that the max archive size is enforced."""
     response_mock = MagicMock()
     get_mock.return_value = response_mock
+    response_mock.status_code = 200
     response_mock.content = b"file content"
 
     with pytest.raises(CCXMessagingError, match="The archive is too big. Skipping"):
         sut = HTTPDownloader(max_archive_size="2", allow_unsafe_links=True)
         with sut.get("https://example.com/large.tar.gz"):
             pass
+
+
+@patch("ccx_messaging.downloaders.http_downloader.LOG.warning")
+@patch("requests.get")
+def test_get_unexpected_http_status_warns_but_continues(get_mock, log_mock):
+    """Non-200 responses are logged and still written to the temp file."""
+    response_mock = MagicMock()
+    get_mock.return_value = response_mock
+    response_mock.status_code = 500
+    response_mock.content = b'<?xml version="1.0"?><Error><Code>InternalError</Code></Error>'
+
+    sut = HTTPDownloader(allow_unsafe_links=True)
+    with sut.get("https://example.com/error.tar.gz") as filename, open(filename, "rb") as file_desc:
+        assert file_desc.read() == response_mock.content
+
+    unexpected_status_calls = [
+        call
+        for call in log_mock.call_args_list
+        if call.args and "Unexpected HTTP status" in str(call.args[0])
+    ]
+    assert unexpected_status_calls
+    assert unexpected_status_calls[0].args[1] == 500
 
 
 @patch("requests.get")

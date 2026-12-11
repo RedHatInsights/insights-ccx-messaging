@@ -110,8 +110,14 @@ class S3UploadEngine(Engine):
                     del broker["cluster_id"]
                     broker["cluster_id"] = extract_cluster_id(tf, local_path)
         except tarfile.ReadError as ex:
-            # Not a tarfile (e.g., JSON report) - skip gracefully
-            LOG.debug("File %s is not a tarfile, skipping on_extract", local_path)
+            # CCXDEV-17226: not a tarfile (e.g. JSON report or corrupt download). Warn so we
+            # can count these in stage/prod. Upload still proceeds when cluster_id is known.
+            LOG.warning(
+                "File %s is not a tarfile (cluster_id=%s); "
+                "skipping on_extract and continuing upload",
+                local_path,
+                broker.get("cluster_id"),
+            )
 
             # If cluster_id is still None and it's not a tarfile, we can't extract it
             if broker["cluster_id"] is None:
