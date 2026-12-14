@@ -213,12 +213,16 @@ def anonymize_message(value):
 
 
 def _anonymize_path_or_url(value) -> str:
-    """Anonymize URL-shaped values; keep plain S3 keys / local paths as-is."""
+    """Anonymize URL-shaped values; keep plain S3 keys / local paths as-is.
+
+    Malformed URLs (e.g. invalid port) also make ``anonymize_url`` return
+    ``"****"`` — those must stay redacted, not fall back to the original.
+    """
     if not isinstance(value, str):
         return "****"
-    anonymized = anonymize_url(value)
-    # anonymize_url returns "****" when there is no scheme/host (plain path).
-    return value if anonymized == "****" else anonymized
+    if "://" in value:
+        return anonymize_url(value)
+    return value
 
 
 def summarize_message_for_log(value) -> str:

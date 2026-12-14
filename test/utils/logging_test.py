@@ -333,3 +333,13 @@ def test_summarize_message_for_log_keeps_plain_s3_path():
     assert summarize_message_for_log(payload) == (
         "path=00000000/11111111-2222-3333-4444-555555555555/archive"
     )
+
+
+def test_anonymize_path_or_url_malformed_port_stays_redacted():
+    """Rejected URL-shaped values must not restore credentials/signatures."""
+    bad = "https://user:pass@example.com:abc/key?sig=SECRET"
+    assert anonymize_message({"original_path": bad})["original_path"] == "****"
+    summary = summarize_message_for_log({"original_path": bad})
+    assert "SECRET" not in summary
+    assert "pass" not in summary
+    assert summary == "original_path=****"
