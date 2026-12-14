@@ -25,6 +25,7 @@ from ccx_messaging.utils.logging import (
     anonymize_url,
     get_mac_address,
     setup_watchtower,
+    summarize_message_for_log,
 )
 
 INVALID_INITIALIZATIONS = [
@@ -246,3 +247,99 @@ def test_anonymize_message_does_not_mutate_input():
     anonymize_message(message)
 
     assert message == original
+
+
+def test_anonymize_message_parses_kafka_bytes():
+    """Raw msg.value() bytes must be parsed and redacted, not logged as-is."""
+    payload = (
+        b'{"url":"https://user:pass@s3.example.com/key?X-Amz-Signature=SECRET",'
+        b'"b64_identity":"eyJpZGVudGl0eSI6IHt9fQ==","request_id":"abc","size":0}'
+    )
+    assert anonymize_message(payload) == {
+        "url": "https://****@s3.example.com/****",
+        "b64_identity": "anonymized_b64_identity",
+        "request_id": "abc",
+        "size": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [b"not-json", "not-json", 123, None, b"\xff\xfe"],
+)
+def test_anonymize_message_unparseable(value):
+    """Non-dict / invalid JSON must not be returned unchanged (credential leak risk)."""
+    assert anonymize_message(value) == "<unparseable message>"
+
+
+def test_summarize_message_for_log_short_and_safe():
+    """WARNING summary stays short and never includes raw URL credentials."""
+    payload = {
+        "account": "13141264",
+        "request_id": "9bbd154c-aaaa-bbbb-cccc-dddddddddddd",
+        "size": 0,
+        "url": "https://bucket.s3.amazonaws.com/key?X-Amz-Signature=SECRET",
+        "b64_identity": "eyJpZGVudGl0eSI6IHt9fQ==",
+        "metadata": {"cluster_id": "7799c4b7-1111-2222-3333-444444444444"},
+        "category": "periodic",
+        "content_type": "application/vnd.redhat.openshift.periodic",
+    }
+    summary = summarize_message_for_log(payload)
+    assert "SECRET" not in summary
+    assert "b64_identity" not in summary
+    assert "eyJpZGVudGl0eSI6" not in summary
+    assert "request_id='9bbd154c-aaaa-bbbb-cccc-dddddddddddd'" in summary
+    assert "size=0" in summary
+    assert "account='13141264'" in summary
+    assert "cluster_id='7799c4b7-1111-2222-3333-444444444444'" in summary
+    assert "url=https://bucket.s3.amazonaws.com/****" in summary
+    assert len(summary) < 300
+
+
+def test_summarize_message_for_log_bytes():
+    """summarize_message_for_log must accept raw Kafka bytes."""
+    payload = b'{"request_id":"rid","size":0,"url":"https://example.com/a?sig=1"}'
+    assert summarize_message_for_log(payload) == (
+        "request_id='rid', size=0, url=https://example.com/****"
+    )
+
+
+def test_anonymize_message_redacts_original_path_url():
+    """original_path may be the ingress URL (with credentials)."""
+    message = {
+        "path": "org/cluster/archive.tar.gz",
+        "original_path": "https://user:pass@s3.example.com/key?X-Amz-Signature=SECRET",
+    }
+    assert anonymize_message(message) == {
+        "path": "org/cluster/archive.tar.gz",
+        "original_path": "https://****@s3.example.com/****",
+    }
+
+
+def test_summarize_message_for_log_original_path_url():
+    """Synced-archive messages use original_path as URL; must not leak credentials."""
+    payload = {
+        "original_path": "https://bucket.s3.amazonaws.com/key?X-Amz-Signature=SECRET",
+        "metadata": {"cluster_id": "cid"},
+    }
+    summary = summarize_message_for_log(payload)
+    assert "SECRET" not in summary
+    assert summary == ("cluster_id='cid', original_path=https://bucket.s3.amazonaws.com/****")
+
+
+def test_summarize_message_for_log_keeps_plain_s3_path():
+    """Plain storage keys (no scheme) stay readable."""
+    payload = {"path": "00000000/11111111-2222-3333-4444-555555555555/archive"}
+    assert summarize_message_for_log(payload) == (
+        "path=00000000/11111111-2222-3333-4444-555555555555/archive"
+    )
+
+
+def test_anonymize_path_or_url_malformed_port_stays_redacted():
+    """Rejected URL-shaped values must not restore credentials/signatures."""
+    bad = "https://user:pass@example.com:abc/key?sig=SECRET"
+    assert anonymize_message({"original_path": bad})["original_path"] == "****"
+    summary = summarize_message_for_log({"original_path": bad})
+    assert "SECRET" not in summary
+    assert "pass" not in summary
+    assert summary == "original_path=****"

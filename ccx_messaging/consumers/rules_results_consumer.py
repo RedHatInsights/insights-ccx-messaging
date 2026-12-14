@@ -14,7 +14,7 @@ from ccx_messaging.consumers.kafka_consumer import KafkaConsumer
 from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.internal_pipeline import parse_rules_results_msg
 from ccx_messaging.monitored_broker import SentryMonitoredBroker
-from ccx_messaging.utils.logging import anonymize_message
+from ccx_messaging.utils.logging import summarize_message_for_log
 
 LOG = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class RulesResultsConsumer(KafkaConsumer):
             LOG.warning(
                 "Unexpected error processing incoming message. (%s): %s. Error: %s",
                 self.log_pattern,
-                anonymize_message(msg.value()),
+                summarize_message_for_log(msg.value()),
                 ex,
             )
             self.process_dead_letter(msg)
