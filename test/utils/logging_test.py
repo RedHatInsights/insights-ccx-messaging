@@ -324,9 +324,7 @@ def test_summarize_message_for_log_original_path_url():
     }
     summary = summarize_message_for_log(payload)
     assert "SECRET" not in summary
-    assert summary == (
-        "cluster_id='cid', original_path=https://bucket.s3.amazonaws.com/****"
-    )
+    assert summary == ("cluster_id='cid', original_path=https://bucket.s3.amazonaws.com/****")
 
 
 def test_summarize_message_for_log_keeps_plain_s3_path():
