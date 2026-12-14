@@ -14,6 +14,7 @@
 
 """Submodule to configure logging stuff that cannot be afford from configuration file."""
 
+import json
 import logging
 import os
 import platform
@@ -168,10 +169,33 @@ def anonymize_url(url: str) -> str:
     return f"{parsed_url.scheme}://{auth}{domain}{endpoint}"
 
 
-def anonymize_message(value: dict) -> dict:
-    """Anonymize the message."""
+def _parse_message_value(value):
+    """Parse Kafka payload bytes/str into a dict when possible."""
+    if isinstance(value, (bytes, bytearray)):
+        try:
+            value = json.loads(value)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError):
+            return None
+    elif isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+
+    return value if isinstance(value, dict) else None
+
+
+def anonymize_message(value):
+    """Anonymize sensitive fields in a message dict or Kafka JSON payload.
+
+    Accepts a dict, or JSON bytes/str (as returned by ``msg.value()``). Non-dict
+    / unparseable values are returned as ``"<unparseable message>"`` so callers
+    never log raw payloads with credentials.
+    """
     if not isinstance(value, dict):
-        return value
+        value = _parse_message_value(value)
+        if value is None:
+            return "<unparseable message>"
 
     new_value = value.copy()
 
@@ -183,3 +207,32 @@ def anonymize_message(value: dict) -> dict:
         new_value["url"] = anonymize_url(new_value["url"])
 
     return new_value
+
+
+def summarize_message_for_log(value) -> str:
+    """Short anonymized summary for WARNING logs (avoids huge / credential-leaking lines)."""
+    msg = anonymize_message(value)
+    if not isinstance(msg, dict):
+        return msg
+
+    parts = []
+    for key in ("request_id", "size", "account"):
+        if key in msg:
+            parts.append(f"{key}={msg[key]!r}")
+
+    cluster_id = msg.get("cluster_id")
+    metadata = msg.get("metadata")
+    if cluster_id is None and isinstance(metadata, dict):
+        cluster_id = metadata.get("cluster_id")
+    if cluster_id is not None:
+        parts.append(f"cluster_id={cluster_id!r}")
+
+    if "url" in msg:
+        parts.append(f"url={msg['url']}")
+    else:
+        for key in ("path", "original_path", "file_path"):
+            if key in msg:
+                parts.append(f"{key}={msg[key]!r}")
+                break
+
+    return ", ".join(parts) if parts else "<no identifying fields>"

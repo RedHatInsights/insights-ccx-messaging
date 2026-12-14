@@ -22,7 +22,7 @@ from ccx_messaging.error import CCXMessagingError
 from ccx_messaging.ingress import parse_ingress_message
 from ccx_messaging.monitored_broker import SentryMonitoredBroker
 from ccx_messaging.utils.kafka_config import kafka_producer_config_cleanup
-from ccx_messaging.utils.logging import anonymize_message
+from ccx_messaging.utils.logging import anonymize_message, summarize_message_for_log
 
 LOG = logging.getLogger(__name__)
 MAX_ELAPSED_TIME_BETWEEN_MESSAGES = 60 * 60
@@ -201,7 +201,7 @@ class KafkaConsumer(Consumer):
             LOG.warning(
                 "Unexpected error processing incoming message. (%s): %s. Error: %s",
                 self.log_pattern,
-                anonymize_message(msg.value()),
+                summarize_message_for_log(msg.value()),
                 ex,
             )
             self.process_dead_letter(msg)
