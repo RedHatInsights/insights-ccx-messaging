@@ -302,3 +302,36 @@ def test_summarize_message_for_log_bytes():
     assert summarize_message_for_log(payload) == (
         "request_id='rid', size=0, url=https://example.com/****"
     )
+
+
+def test_anonymize_message_redacts_original_path_url():
+    """original_path may be the ingress URL (with credentials)."""
+    message = {
+        "path": "org/cluster/archive.tar.gz",
+        "original_path": "https://user:pass@s3.example.com/key?X-Amz-Signature=SECRET",
+    }
+    assert anonymize_message(message) == {
+        "path": "org/cluster/archive.tar.gz",
+        "original_path": "https://****@s3.example.com/****",
+    }
+
+
+def test_summarize_message_for_log_original_path_url():
+    """Synced-archive messages use original_path as URL; must not leak credentials."""
+    payload = {
+        "original_path": "https://bucket.s3.amazonaws.com/key?X-Amz-Signature=SECRET",
+        "metadata": {"cluster_id": "cid"},
+    }
+    summary = summarize_message_for_log(payload)
+    assert "SECRET" not in summary
+    assert summary == (
+        "cluster_id='cid', original_path=https://bucket.s3.amazonaws.com/****"
+    )
+
+
+def test_summarize_message_for_log_keeps_plain_s3_path():
+    """Plain storage keys (no scheme) stay readable."""
+    payload = {"path": "00000000/11111111-2222-3333-4444-555555555555/archive"}
+    assert summarize_message_for_log(payload) == (
+        "path=00000000/11111111-2222-3333-4444-555555555555/archive"
+    )

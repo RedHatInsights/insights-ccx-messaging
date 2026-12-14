@@ -205,8 +205,20 @@ def anonymize_message(value):
         new_value["b64_identity"] = "anonymized_b64_identity"
     if "url" in new_value:
         new_value["url"] = anonymize_url(new_value["url"])
+    # Copied from ingress url on archive-sync; may be a full URL with credentials.
+    if "original_path" in new_value:
+        new_value["original_path"] = _anonymize_path_or_url(new_value["original_path"])
 
     return new_value
+
+
+def _anonymize_path_or_url(value) -> str:
+    """Anonymize URL-shaped values; keep plain S3 keys / local paths as-is."""
+    if not isinstance(value, str):
+        return "****"
+    anonymized = anonymize_url(value)
+    # anonymize_url returns "****" when there is no scheme/host (plain path).
+    return value if anonymized == "****" else anonymized
 
 
 def summarize_message_for_log(value) -> str:
@@ -232,7 +244,7 @@ def summarize_message_for_log(value) -> str:
     else:
         for key in ("path", "original_path", "file_path"):
             if key in msg:
-                parts.append(f"{key}={msg[key]!r}")
+                parts.append(f"{key}={_anonymize_path_or_url(msg[key])}")
                 break
 
     return ", ".join(parts) if parts else "<no identifying fields>"
