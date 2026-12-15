@@ -142,9 +142,11 @@ def test_get_unexpected_http_status_retries_then_rejects(get_mock, log_mock, sle
     before = unexpected_http_status_total._value.get()
 
     sut = HTTPDownloader(allow_unsafe_links=True)
-    with pytest.raises(CCXMessagingError, match="Unexpected HTTP status while downloading"):
-        with sut.get("https://example.com/error.tar.gz"):
-            pass
+    with (
+        pytest.raises(CCXMessagingError, match="Unexpected HTTP status while downloading"),
+        sut.get("https://example.com/error.tar.gz"),
+    ):
+        pass
 
     assert get_mock.call_count == 3
     assert sleep_mock.call_count == 2
