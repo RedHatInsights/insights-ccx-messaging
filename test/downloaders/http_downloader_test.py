@@ -130,10 +130,11 @@ def test_max_archive_size_enforced(get_mock):
             pass
 
 
+@patch("ccx_messaging.downloaders.http_downloader.time.sleep")
 @patch("ccx_messaging.downloaders.http_downloader.LOG.warning")
 @patch("requests.get")
-def test_get_unexpected_http_status_warns_but_continues(get_mock, log_mock):
-    """Non-200 responses are logged and still written to the temp file."""
+def test_get_unexpected_http_status_retries_then_rejects(get_mock, log_mock, sleep_mock):
+    """Non-200 responses are retried, then rejected without writing a temp file."""
     response_mock = MagicMock()
     get_mock.return_value = response_mock
     response_mock.status_code = 500
@@ -141,17 +142,43 @@ def test_get_unexpected_http_status_warns_but_continues(get_mock, log_mock):
     before = unexpected_http_status_total._value.get()
 
     sut = HTTPDownloader(allow_unsafe_links=True)
-    with sut.get("https://example.com/error.tar.gz") as filename, open(filename, "rb") as file_desc:
-        assert file_desc.read() == response_mock.content
+    with pytest.raises(CCXMessagingError, match="Unexpected HTTP status while downloading"):
+        with sut.get("https://example.com/error.tar.gz"):
+            pass
 
+    assert get_mock.call_count == 3
+    assert sleep_mock.call_count == 2
+    sleep_mock.assert_called_with(1.0)
     unexpected_status_calls = [
         call
         for call in log_mock.call_args_list
         if call.args and "Unexpected HTTP status" in str(call.args[0])
     ]
-    assert unexpected_status_calls
+    assert len(unexpected_status_calls) == 3
     assert unexpected_status_calls[0].args[1] == 500
     assert unexpected_http_status_total._value.get() == before + 1
+
+
+@patch("ccx_messaging.downloaders.http_downloader.time.sleep")
+@patch("requests.get")
+def test_get_unexpected_http_status_recovers_on_retry(get_mock, sleep_mock):
+    """A later 200 after non-200 retries succeeds and does not increment the counter."""
+    error_response = MagicMock()
+    error_response.status_code = 500
+    error_response.content = b'<?xml version="1.0"?><Error><Code>InternalError</Code></Error>'
+    ok_response = MagicMock()
+    ok_response.status_code = 200
+    ok_response.content = b"file content"
+    get_mock.side_effect = [error_response, error_response, ok_response]
+    before = unexpected_http_status_total._value.get()
+
+    sut = HTTPDownloader(allow_unsafe_links=True)
+    with sut.get("https://example.com/retry.tar.gz") as filename, open(filename, "rb") as file_desc:
+        assert file_desc.read() == b"file content"
+
+    assert get_mock.call_count == 3
+    assert sleep_mock.call_count == 2
+    assert unexpected_http_status_total._value.get() == before
 
 
 @patch("requests.get")

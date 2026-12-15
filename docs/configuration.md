@@ -35,6 +35,11 @@ _consumer_, _downloader_, _engine_ and _publisher_ are configured.
     GiB...
   - `allow_unsafe_link`: it is used mostly in test environments in order to avoid
     checking the URL of the archive to allow downloads from not recognized URLs.
+  - `max_download_attempts`: how many times to try a download when the HTTP
+    status is not 200 (default `3`). After the last failure the archive is
+    rejected.
+  - `download_retry_delay_seconds`: delay between non-200 download retries
+    (default `1.0`).
 
 - `engine`: name refers to the class
   `ccx_messaging.engines.ocp_engine.OCPEngine`, that applies the rules to the downloaded archive.

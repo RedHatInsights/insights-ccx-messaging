@@ -16,6 +16,7 @@
 
 import logging
 import re
+import time
 from contextlib import contextmanager
 from tempfile import NamedTemporaryFile
 
@@ -27,10 +28,10 @@ from ccx_messaging.utils.logging import anonymize_url
 
 LOG = logging.getLogger(__name__)
 
-# CCXDEV-17226: warn-only counter (status details stay in logs / Kibana)
+# CCXDEV-17226: status details stay in logs / Kibana
 unexpected_http_status_total = Counter(
     "ccx_download_unexpected_http_status_total",
-    "Archive downloads with unexpected HTTP status that were still accepted",
+    "Archive downloads rejected after unexpected HTTP status exhausted retries",
 )
 
 
@@ -77,12 +78,21 @@ class HTTPDownloader:
         r"X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=[^/]+$"
     )
 
-    def __init__(self, max_archive_size=None, allow_unsafe_links=False):
+    def __init__(
+        self,
+        max_archive_size=None,
+        allow_unsafe_links=False,
+        max_download_attempts=3,
+        download_retry_delay_seconds=1.0,
+    ):
         """`HTTPDownloader` initializer.
 
         This method accepts a `max_archive_size` argument, that indicates the
         maximum size allowed for the archives. If set, archives bigger than this
         will be discarded.
+
+        Non-200 responses are retried up to `max_download_attempts` times with
+        `download_retry_delay_seconds` between attempts, then rejected.
         """
         if max_archive_size is not None:
             self.max_archive_size = parse_human_input(max_archive_size)
@@ -93,6 +103,8 @@ class HTTPDownloader:
             LOG.warning("No max_archive_size defined. Be careful")
 
         self.allow_unsafe_links = allow_unsafe_links
+        self.max_download_attempts = max_download_attempts
+        self.download_retry_delay_seconds = download_retry_delay_seconds
 
     @contextmanager
     def get(self, src):
@@ -104,21 +116,36 @@ class HTTPDownloader:
             raise CCXMessagingError("Invalid URL format")
 
         try:
-            response = requests.get(src)
-            data = response.content
-            size = len(data)
+            # CCXDEV-17226: retry non-200 (e.g. S3 InternalError XML), then drop.
+            response = None
+            data = None
+            for attempt in range(1, self.max_download_attempts + 1):
+                response = requests.get(src)
+                data = response.content
+                size = len(data)
 
-            # CCXDEV-17226: warn-only so we can measure volume in stage/prod before rejecting.
-            # Known bad objects include XML error bodies from non-200 responses.
-            if response.status_code != 200:
-                unexpected_http_status_total.inc()
+                if response.status_code == 200:
+                    break
+
                 LOG.warning(
-                    "Unexpected HTTP status %s downloading archive (size=%d, url=%s); "
-                    "continuing without rejecting",
+                    "Unexpected HTTP status %s downloading archive "
+                    "(attempt=%d/%d, size=%d, url=%s)",
                     response.status_code,
+                    attempt,
+                    self.max_download_attempts,
                     size,
                     anonymize_url(src),
                 )
+                response.close()
+
+                if attempt < self.max_download_attempts:
+                    time.sleep(self.download_retry_delay_seconds)
+                    continue
+
+                unexpected_http_status_total.inc()
+                raise CCXMessagingError("Unexpected HTTP status while downloading the file")
+
+            size = len(data)
 
             if size == 0:
                 LOG.warning("Empty input archive from: %s", src)
